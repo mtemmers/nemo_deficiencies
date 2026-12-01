@@ -3110,7 +3110,7 @@ function renderRuleDetail() {
           configId: state.configId,
           aiConfigId: state.aiConfigId,
           language: state.uiLanguage,
-          internalName: groupInternalName(group),
+          internalName: rule.internalName || groupInternalName(group) || fieldExpression(group),
           displayName: group.displayName || column.displayName || "",
           description: group.description || column.description || "",
           dataType: column.dataType || "",
@@ -3220,7 +3220,7 @@ function renderRuleDetail() {
             configId: state.configId,
             aiConfigId: state.aiConfigId,
             language: state.uiLanguage,
-            internalName: groupInternalName(group),
+            internalName: rule.internalName || groupInternalName(group) || fieldExpression(group),
             condition: proposedCondition,
             message: proposedMessage,
             examples,
@@ -3298,7 +3298,7 @@ function renderRuleDetail() {
           configId: state.configId,
           aiConfigId: state.aiConfigId,
           language: state.uiLanguage,
-          internalName: groupInternalName(group),
+          internalName: rule.internalName || groupInternalName(group) || fieldExpression(group),
           displayName: group.displayName || column.displayName || "",
           description: group.description || column.description || "",
           dataType: column.dataType || "",
@@ -4014,7 +4014,7 @@ function openGroupEditor(groupIndex) {
   const internalName = document.createElement("input");
   internalName.type = "text";
   internalName.value = groupInternalName(group);
-  internalName.required = true;
+  internalName.required = Boolean(groupInternalName(group));
   internalName.maxLength = 240;
   internalName.autocomplete = "off";
 
@@ -4053,12 +4053,12 @@ function openGroupEditor(groupIndex) {
       showToast("Displayname darf nicht leer sein", true);
       return;
     }
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextInternalName)) {
+    if (nextInternalName && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextInternalName)) {
       internalName.focus();
       showToast("Internalname muss ein gültiger Feldname ohne Leer- oder Sonderzeichen sein");
       return;
     }
-    const duplicate = (state.editorModel?.checks?.groups || []).some(
+    const duplicate = nextInternalName && (state.editorModel?.checks?.groups || []).some(
       (item, index) => index !== groupIndex && normalizeColumnKey(groupInternalName(item)) === normalizeColumnKey(nextInternalName),
     );
     if (duplicate) {
@@ -4071,7 +4071,12 @@ function openGroupEditor(groupIndex) {
     const internalNameChanged = normalizeColumnKey(previousInternalName) !== normalizeColumnKey(nextInternalName);
     group.displayName = nextDisplayName;
     group.description = descriptionInput.value.trim();
-    applyGroupInternalName(group, previousInternalName, nextInternalName);
+    if (nextInternalName) {
+      applyGroupInternalName(group, previousInternalName, nextInternalName);
+    } else {
+      group.internalName = "";
+      group.field = "";
+    }
     markEditorDirty();
     recalculateEditorModel();
     renderEditorModel();
@@ -4099,292 +4104,7 @@ function openGroupEditor(groupIndex) {
 }
 
 async function openGroupWizard() {
-  if (!state.editorModel || !elements.ruleDetail) {
-    return;
-  }
-  showParameterDetail();
-  elements.detailPanelTitle.textContent = "Neue Regelgruppe";
-  state.selectedRuleRef = null;
-  state.selectedBlockIndex = null;
-  state.selectedContextItem = null;
-  elements.ruleDetail.replaceChildren();
-
-  const panel = document.createElement("form");
-  panel.className = "rule-detail-panel wizard-panel";
-  panel.append(textBlock("div", "Neue Regelgruppe", "detail-context"));
-
-  const fieldInput = document.createElement("input");
-  fieldInput.type = "text";
-  fieldInput.placeholder = "Displayname, internalName oder importName suchen";
-  fieldInput.autocomplete = "off";
-
-  const columnSearch = document.createElement("div");
-  columnSearch.className = "column-search";
-  const columnStatus = textBlock("div", "Felder werden geladen", "meta-line column-search-status");
-  const columnResults = document.createElement("div");
-  columnResults.className = "column-search-results";
-  columnResults.hidden = true;
-  columnSearch.append(fieldInput, columnStatus, columnResults);
-
-  const descriptionInput = document.createElement("input");
-  descriptionInput.type = "text";
-  descriptionInput.placeholder = "Ort";
-  descriptionInput.autocomplete = "off";
-
-  const aiProfilePanel = document.createElement("div");
-  aiProfilePanel.className = "ai-field-profile";
-  aiProfilePanel.hidden = true;
-  const aiProfileStatus = textBlock(
-    "div",
-    "Übertragung: anonymisiertes Einspaltenprofil ohne Rohwerte",
-    "ai-rule-status",
-  );
-  const analyzeFieldButton = document.createElement("button");
-  analyzeFieldButton.type = "button";
-  analyzeFieldButton.className = "button secondary compact-button";
-  analyzeFieldButton.textContent = "KI-Regelvorschläge erzeugen";
-  const aiProfileActions = document.createElement("div");
-  aiProfileActions.className = "rule-detail-actions ai-rule-actions";
-  aiProfileActions.append(analyzeFieldButton);
-  const aiSuggestionList = document.createElement("div");
-  aiSuggestionList.className = "ai-field-suggestions";
-  aiProfilePanel.append(aiProfileActions, aiProfileStatus, aiSuggestionList);
-
-  const actions = document.createElement("div");
-  actions.className = "rule-detail-actions";
-  const cancelButton = document.createElement("button");
-  cancelButton.type = "button";
-  cancelButton.className = "button secondary compact-button";
-  cancelButton.textContent = "Abbrechen";
-  cancelButton.addEventListener("click", () => renderRuleDetail());
-  const submitButton = document.createElement("button");
-  submitButton.type = "submit";
-  submitButton.className = "button primary compact-button";
-  submitButton.textContent = "Regelgruppe anlegen";
-  actions.append(cancelButton, submitButton);
-
-  panel.append(
-    parameterField("Feld suchen", columnSearch),
-    parameterField("Beschreibung", descriptionInput),
-    aiProfilePanel,
-    actions,
-  );
-
-  panel.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!selectedColumn) {
-      showToast("Bitte ein freies Feld aus der Trefferliste auswählen");
-      fieldInput.focus();
-      return;
-    }
-    const field = selectedColumn.internalName || "";
-    if (!field) {
-      showToast("Das ausgewählte Feld besitzt keinen internalName");
-      return;
-    }
-    const oldModel = deepClone(state.editorModel);
-    const checks = ensureChecks();
-    const description = descriptionInput.value.trim();
-    const displayName = selectedColumn?.displayName || field;
-    const newGroup = {
-      id: generatedId("group"),
-      number: (checks.groups || []).length + 1,
-      title: displayName !== field ? `${field} (${displayName})` : field,
-      displayName,
-      internalName: field,
-      field,
-      description,
-      typeHints: [],
-      lineStart: null,
-      rules: suggestionSelections
-        .filter((entry) => entry.checkbox.checked)
-        .map((entry, index) => ({
-          id: generatedId("rule"),
-          number: index + 1,
-          condition: entry.suggestion.condition || "",
-          message: normalizeMessage(entry.suggestion.message || ""),
-          messageLanguage: state.uiLanguage,
-          dimension: entry.suggestion.dimension || defaultDimensionForRuleType(entry.suggestion.ruleType || "custom"),
-          ruleType: entry.suggestion.ruleType || "custom",
-          active: true,
-        })),
-      activeRules: 0,
-      inactiveRules: 0,
-    };
-    ensureSourceAttribute(selectedColumn);
-    checks.groups.push(newGroup);
-    renumberGroups(checks.groups);
-    state.expandedGroups.add(groupKey(newGroup, checks.groups.length - 1));
-    state.selectedRuleRef = null;
-    markEditorDirty();
-    recalculateEditorModel();
-    renderEditorModel();
-    await persistModelChange(
-      "group_create",
-      `Regelgruppe und Quellattribut angelegt · ${groupTitle(newGroup)}`,
-      oldModel,
-      deepClone(state.editorModel),
-    );
-  });
-
-  elements.ruleDetail.append(panel);
-  fieldInput.focus();
-
-  let columns = [];
-  let selectedColumn = null;
-  let suggestionSelections = [];
-
-  function clearFieldSuggestions() {
-    suggestionSelections = [];
-    aiSuggestionList.replaceChildren();
-    aiProfileStatus.textContent = "Übertragung: anonymisiertes Einspaltenprofil ohne Rohwerte";
-  }
-
-  function selectColumnForBlock(column) {
-    selectedColumn = column;
-    fieldInput.value = column.internalName || column.importName || column.displayName || "";
-    descriptionInput.value = column.description || "";
-    columnResults.hidden = true;
-    columnResults.replaceChildren();
-    columnStatus.textContent = `${column.displayName || column.internalName || "Feld"} ausgewählt`;
-    clearFieldSuggestions();
-    aiProfilePanel.hidden = false;
-  }
-
-  function renderFieldSuggestions(payload) {
-    const analysis = payload.analysis || {};
-    const suggestions = analysis.suggestions || [];
-    suggestionSelections = [];
-    aiSuggestionList.replaceChildren();
-    aiProfileStatus.textContent = analysis.profileSummary
-      || `${payload.profile?.sampleSize || 0} Werte anonymisiert analysiert`;
-    for (const suggestion of suggestions) {
-      const label = document.createElement("label");
-      label.className = "ai-field-suggestion";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = true;
-      const content = document.createElement("span");
-      content.className = "ai-field-suggestion-content";
-      const heading = document.createElement("span");
-      heading.className = "ai-field-suggestion-heading";
-      heading.append(
-        badge(suggestion.dimension || "Ohne DQ-Typ", dimensionClass(suggestion.dimension || "")),
-        textBlock("strong", normalizeMessage(suggestion.message || "Regelvorschlag")),
-      );
-      content.append(
-        heading,
-        textBlock("code", suggestion.condition || "-"),
-        textBlock("span", suggestion.evidence || suggestion.rationale || "", "meta-line"),
-      );
-      label.append(checkbox, content);
-      aiSuggestionList.append(label);
-      suggestionSelections.push({ suggestion, checkbox });
-    }
-    for (const warning of analysis.warnings || []) {
-      aiSuggestionList.append(textBlock("div", warning, "ai-field-warning"));
-    }
-  }
-
-  analyzeFieldButton.addEventListener("click", async () => {
-    if (state.profilingAiField || !selectedColumn) return;
-    if (!state.aiConfigId) {
-      openAiConfigDialog();
-      return;
-    }
-    state.profilingAiField = true;
-    analyzeFieldButton.disabled = true;
-    analyzeFieldButton.textContent = "Feldanalyse läuft";
-    aiProfileStatus.textContent = "NEMO-Feldwerte werden lokal anonymisiert profiliert";
-    aiSuggestionList.replaceChildren();
-    try {
-      const payload = await requestJson("/api/ai/fields/suggest-rules", {
-        method: "POST",
-        body: JSON.stringify({
-          configId: state.configId,
-          aiConfigId: state.aiConfigId,
-          language: state.uiLanguage,
-          project: state.project,
-          internalName: selectedColumn.internalName,
-          displayName: selectedColumn.displayName || "",
-          description: selectedColumn.description || "",
-          dataType: selectedColumn.dataType || "",
-          maxRows: 500,
-        }),
-      });
-      renderFieldSuggestions(payload);
-      showToast(`${payload.analysis?.suggestions?.length || 0} KI-Regelvorschläge erstellt`);
-    } catch (error) {
-      aiProfileStatus.textContent = "Feldanalyse fehlgeschlagen";
-      showToast(error.message);
-    } finally {
-      state.profilingAiField = false;
-      analyzeFieldButton.disabled = false;
-      analyzeFieldButton.textContent = "KI-Regelvorschläge erzeugen";
-    }
-  });
-
-  function renderColumnMatches() {
-    const query = fieldInput.value.trim();
-    columnResults.replaceChildren();
-    if (!query) {
-      columnResults.hidden = true;
-      columnStatus.textContent = columns.length ? `${columns.length} Felder geladen` : "Suchbegriff eingeben";
-      return;
-    }
-    const matches = filterProjectColumns(columns, query);
-    if (!matches.length) {
-      columnResults.hidden = false;
-      columnResults.append(emptyNode("Kein Feld gefunden"));
-      columnStatus.textContent = "Kein Treffer";
-      return;
-    }
-    columnResults.hidden = false;
-    columnStatus.textContent = `${matches.length} Treffer`;
-    for (const column of matches.slice(0, 20)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "column-result";
-      button.append(textBlock("strong", column.displayName || column.internalName || column.importName || "Feld"));
-      button.append(textBlock("span", columnSubtitle(column), "meta-line"));
-      if (column.description) {
-        button.append(textBlock("span", column.description, "column-description"));
-      }
-      button.addEventListener("click", () => selectColumnForBlock(column));
-      columnResults.append(button);
-    }
-  }
-
-  fieldInput.addEventListener("input", () => {
-    const selectedInternalName = selectedColumn?.internalName || selectedColumn?.importName || selectedColumn?.displayName || "";
-    if (fieldInput.value.trim() !== selectedInternalName) {
-      selectedColumn = null;
-      aiProfilePanel.hidden = true;
-      clearFieldSuggestions();
-    }
-    renderColumnMatches();
-  });
-
-  try {
-    const projectColumns = await loadProjectColumns();
-    const usedKeys = new Set(
-      (ensureChecks().groups || [])
-        .flatMap((group) => [group.internalName, group.field])
-        .map(normalizeColumnKey)
-        .filter(Boolean),
-    );
-    columns = projectColumns.filter((column) => {
-      const keys = [column.internalName, column.importName].map(normalizeColumnKey).filter(Boolean);
-      return !keys.some((key) => usedKeys.has(key));
-    });
-    if (!columns.length) {
-      columnStatus.textContent = "Alle verfügbaren Felder besitzen bereits eine Regelgruppe";
-    }
-    renderColumnMatches();
-  } catch (error) {
-    columnStatus.textContent = "Felder konnten nicht geladen werden";
-    showToast(error.message);
-  }
+  openRuleWizard(null, { createGroup: true });
 }
 
 function projectColumnCacheKey(project = state.project) {
@@ -4426,6 +4146,38 @@ function filterProjectColumns(columns, query) {
 
 function normalizeSearchText(value) {
   return String(value || "").trim().toLocaleLowerCase();
+}
+
+function inferRuleColumn(condition, columns) {
+  const identifiers = String(condition || "").match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
+  const wanted = new Set(identifiers.map(normalizeColumnKey));
+  return (columns || []).find((column) =>
+    [column.internalName, column.importName, column.displayName]
+      .map(normalizeColumnKey)
+      .some((key) => key && wanted.has(key)),
+  ) || null;
+}
+
+function inferRuleFieldName(condition, columns = []) {
+  const matchedColumn = inferRuleColumn(condition, columns);
+  if (matchedColumn) return matchedColumn.internalName || matchedColumn.importName || "";
+  const ignored = new Set([
+    "AND", "OR", "NOT", "IS", "NULL", "IN", "LIKE", "REGEXP", "REGEXP_LIKE", "LIKE_REGEXPR",
+    "TRIM", "UPPER", "LOWER", "LENGTH", "CHAR_LENGTH", "COALESCE", "CAST", "AS", "CASE",
+    "WHEN", "THEN", "ELSE", "END", "FLAG", "I",
+  ]);
+  const identifiers = String(condition || "").match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
+  return identifiers.find((identifier) =>
+    !ignored.has(identifier.toUpperCase()) && identifier.toUpperCase() !== "FIELD_NAME",
+  ) || "";
+}
+
+function inferGroupNameFromRule(rule) {
+  const message = normalizeMessage(rule.message || "").replace(/[.!?]+$/, "").trim();
+  if (message) return message.slice(0, 120);
+  const identifiers = String(rule.condition || "").match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
+  const field = identifiers.find((identifier) => !/^(AND|OR|NOT|IS|NULL|IN|LIKE|REGEXP|REGEXP_LIKE|TRIM|UPPER|LOWER|LENGTH|CHAR_LENGTH|COALESCE|CASE|WHEN|THEN|ELSE|END)$/i.test(identifier));
+  return field || "Neue Regelgruppe";
 }
 
 function columnSubtitle(column) {
@@ -4693,14 +4445,14 @@ function openCatalogRuleWizard(groupIndex) {
   renderTemplateParameters();
 }
 
-function openRuleWizard(initialGroupIndex = null) {
+function openRuleWizard(initialGroupIndex = null, { createGroup = false } = {}) {
   if (!state.editorModel || !elements.ruleDetail) {
     return;
   }
   showParameterDetail();
   elements.detailPanelTitle.textContent = "Neue Regel";
   const groups = ensureChecks().groups || [];
-  if (!groups.length) {
+  if (!groups.length && !createGroup) {
     openGroupWizard();
     showToast("Zuerst Regelgruppe anlegen");
     return;
@@ -4716,7 +4468,45 @@ function openRuleWizard(initialGroupIndex = null) {
 
   const panel = document.createElement("form");
   panel.className = "rule-detail-panel wizard-panel";
-  panel.append(textBlock("div", "Neue Regel", "detail-context"));
+  panel.append(textBlock("div", createGroup ? "Neue Regelgruppe mit erster Regel" : "Neue Regel", "detail-context"));
+
+  const groupNameInput = document.createElement("input");
+  groupNameInput.type = "text";
+  groupNameInput.maxLength = 240;
+  groupNameInput.placeholder = "Wird bei Bedarf aus der ersten Regel abgeleitet";
+  const groupDescriptionInput = document.createElement("textarea");
+  groupDescriptionInput.className = "parameter-textarea";
+  groupDescriptionInput.rows = 3;
+  groupDescriptionInput.placeholder = "Wird bei Bedarf aus der ersten Regel abgeleitet";
+  const fieldNameInput = document.createElement("input");
+  fieldNameInput.type = "text";
+  fieldNameInput.autocomplete = "off";
+  fieldNameInput.placeholder = "Zum Beispiel: PHONE_NUMBER";
+  const fieldNameOptions = document.createElement("datalist");
+  fieldNameOptions.id = `rule-field-options-${generatedId("list")}`;
+  fieldNameInput.setAttribute("list", fieldNameOptions.id);
+  const knownColumns = state.projectColumns[projectColumnCacheKey()] || [];
+  for (const column of knownColumns) {
+    const name = column.internalName || column.importName;
+    if (!name) continue;
+    const option = document.createElement("option");
+    option.value = name;
+    option.label = [column.displayName, column.dataType].filter(Boolean).join(" · ");
+    fieldNameOptions.append(option);
+  }
+  if (!createGroup) {
+    fieldNameInput.value = groupInternalName(groups[safeGroupIndex]);
+  }
+  const draftGroup = {
+    id: generatedId("group"),
+    number: groups.length + 1,
+    title: "Neue Regelgruppe",
+    displayName: "",
+    internalName: "",
+    field: "",
+    description: "",
+    rules: [],
+  };
 
   const groupSelect = document.createElement("select");
   for (const [index, group] of groups.entries()) {
@@ -4747,6 +4537,14 @@ function openRuleWizard(initialGroupIndex = null) {
   requirementInput.className = "parameter-textarea";
   requirementInput.rows = 4;
   requirementInput.placeholder = "Zum Beispiel: Der Wert muss genau zehn Ziffern enthalten.";
+  const requirementAutocomplete = document.createElement("div");
+  requirementAutocomplete.className = "column-search-results requirement-suggestions";
+  requirementAutocomplete.setAttribute("role", "listbox");
+  requirementAutocomplete.setAttribute("aria-label", "Passende Tabellenfelder");
+  requirementAutocomplete.hidden = true;
+  const requirementFieldContainer = document.createElement("div");
+  requirementFieldContainer.className = "requirement-autocomplete";
+  requirementFieldContainer.append(requirementInput, requirementAutocomplete);
 
   const aiStatus = textBlock("div", state.aiConfigId ? "Bereit" : "Kein KI-Zugang eingerichtet", "ai-rule-status");
   const aiExamples = document.createElement("div");
@@ -4775,8 +4573,21 @@ function openRuleWizard(initialGroupIndex = null) {
 
   let conditionTouched = false;
   let messageTouched = false;
+  let fieldNameTouched = false;
+  let activeRequirementSuggestion = -1;
+  let requirementSuggestionMatches = [];
+  let columnsLoadPromise = null;
+  fieldNameInput.addEventListener("input", () => {
+    fieldNameTouched = true;
+    syncDefaults(false);
+  });
   conditionInput.addEventListener("input", () => {
     conditionTouched = true;
+  });
+  conditionInput.addEventListener("blur", () => {
+    if (!fieldNameInput.value.trim()) {
+      fieldNameInput.value = inferRuleFieldName(conditionInput.value, knownColumns);
+    }
   });
   messageInput.addEventListener("input", () => {
     messageTouched = true;
@@ -4787,14 +4598,146 @@ function openRuleWizard(initialGroupIndex = null) {
   });
 
   function selectedGroup() {
-    return groups[Number(groupSelect.value)] || groups[0];
+    return createGroup ? draftGroup : groups[Number(groupSelect.value)] || groups[0];
+  }
+
+  function selectedFieldName(group = selectedGroup()) {
+    return fieldNameInput.value.trim() || groupInternalName(group);
   }
 
   function selectedColumn(group) {
     const columns = state.projectColumns[`${state.configId || ""}::${state.project || ""}`] || [];
-    const wanted = normalizeColumnKey(groupInternalName(group));
-    return columns.find((column) => normalizeColumnKey(column.internalName) === wanted) || {};
+    const wanted = normalizeColumnKey(selectedFieldName(group));
+    return columns.find((column) => [column.internalName, column.importName]
+      .some((name) => normalizeColumnKey(name) === wanted)) || {};
   }
+
+  function requirementTokenRange() {
+    const text = requirementInput.value;
+    const cursor = requirementInput.selectionStart ?? text.length;
+    const isTokenCharacter = (character) => /[\p{L}\p{N}_]/u.test(character || "");
+    let start = cursor;
+    let end = cursor;
+    while (start > 0 && isTokenCharacter(text[start - 1])) start -= 1;
+    while (end < text.length && isTokenCharacter(text[end])) end += 1;
+    return { start, end, term: text.slice(start, end) };
+  }
+
+  function matchingRequirementColumns(term, columns) {
+    const query = normalizeSearchText(term);
+    return (columns || [])
+      .map((column) => {
+        const names = [column.displayName, column.internalName, column.importName].filter(Boolean);
+        const description = [column.description, column.comment].filter(Boolean).join(" ");
+        const nameMatch = names.some((name) => normalizeSearchText(name).includes(query));
+        const descriptionMatch = normalizeSearchText(description).includes(query);
+        if (!nameMatch && !descriptionMatch) return null;
+        const aliases = [column.internalName, column.importName].filter(Boolean);
+        const exact = names.some((name) => normalizeSearchText(name) === query);
+        const prefix = names.some((name) => normalizeSearchText(name).startsWith(query));
+        return { column, description, rank: exact ? 0 : prefix ? 1 : nameMatch ? 2 : 3, aliases };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.rank - right.rank
+        || String(left.column.displayName || left.column.internalName || "").localeCompare(
+          String(right.column.displayName || right.column.internalName || ""),
+        ))
+      .slice(0, 10);
+  }
+
+  function renderRequirementSuggestions(matches) {
+    requirementSuggestionMatches = matches;
+    activeRequirementSuggestion = matches.length ? 0 : -1;
+    requirementAutocomplete.replaceChildren();
+    if (!matches.length) {
+      requirementAutocomplete.hidden = true;
+      return;
+    }
+    for (const [index, match] of matches.entries()) {
+      const column = match.column;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "column-result requirement-suggestion";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", String(index === activeRequirementSuggestion));
+      button.append(
+        textBlock("strong", column.displayName || column.internalName || column.importName || "Tabellenfeld"),
+        textBlock("span", match.aliases.join(" · ") || "Kein technischer Name hinterlegt", "meta-line"),
+      );
+      if (match.description) {
+        button.append(textBlock("span", match.description, "column-description"));
+      }
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => selectRequirementSuggestion(index));
+      requirementAutocomplete.append(button);
+    }
+    requirementAutocomplete.hidden = false;
+  }
+
+  function selectRequirementSuggestion(index) {
+    const match = requirementSuggestionMatches[index];
+    if (!match) return;
+    const { start, end } = requirementTokenRange();
+    const insertValue = match.column.internalName || match.column.importName || match.column.displayName || "";
+    const before = requirementInput.value.slice(0, start);
+    const after = requirementInput.value.slice(end);
+    requirementInput.value = `${before}${insertValue}${after}`;
+    const cursor = before.length + insertValue.length;
+    requirementInput.setSelectionRange(cursor, cursor);
+    const fieldName = match.column.internalName || match.column.importName || "";
+    if (fieldName) {
+      fieldNameInput.value = fieldName;
+      fieldNameTouched = true;
+      syncDefaults(false);
+    }
+    requirementAutocomplete.hidden = true;
+    requirementInput.focus();
+  }
+
+  async function updateRequirementSuggestions() {
+    const token = requirementTokenRange();
+    const hasThreeLetters = /[\p{L}]{3,}/u.test(token.term);
+    if (!hasThreeLetters) {
+      renderRequirementSuggestions([]);
+      return;
+    }
+    let columns = state.projectColumns[projectColumnCacheKey()] || knownColumns;
+    if (!columns.length) {
+      try {
+        columnsLoadPromise ||= loadProjectColumns();
+        columns = await columnsLoadPromise;
+      } catch (_) {
+        renderRequirementSuggestions([]);
+        return;
+      }
+    }
+    if (token.term !== requirementTokenRange().term) return;
+    renderRequirementSuggestions(matchingRequirementColumns(token.term, columns));
+  }
+
+  requirementInput.addEventListener("input", () => {
+    void updateRequirementSuggestions();
+  });
+  requirementInput.addEventListener("keydown", (event) => {
+    if (requirementAutocomplete.hidden || !requirementSuggestionMatches.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const offset = event.key === "ArrowDown" ? 1 : -1;
+      activeRequirementSuggestion = (activeRequirementSuggestion + offset + requirementSuggestionMatches.length)
+        % requirementSuggestionMatches.length;
+      for (const [index, option] of [...requirementAutocomplete.children].entries()) {
+        option.setAttribute("aria-selected", String(index === activeRequirementSuggestion));
+      }
+    } else if (event.key === "Enter" && activeRequirementSuggestion >= 0) {
+      event.preventDefault();
+      selectRequirementSuggestion(activeRequirementSuggestion);
+    } else if (event.key === "Escape") {
+      requirementAutocomplete.hidden = true;
+    }
+  });
+  requirementInput.addEventListener("blur", () => {
+    requirementAutocomplete.hidden = true;
+  });
 
   function renderAiExamples(examples, testResults = null) {
     aiExamples.replaceChildren();
@@ -4838,9 +4781,9 @@ function openRuleWizard(initialGroupIndex = null) {
           configId: state.configId,
           aiConfigId: state.aiConfigId,
           language: state.uiLanguage,
-          internalName: groupInternalName(group),
-          displayName: group.displayName || column.displayName || "",
-          description: group.description || column.description || "",
+          internalName: selectedFieldName(group) || fieldExpression(group),
+          displayName: (createGroup ? groupNameInput.value.trim() : group.displayName) || column.displayName || "",
+          description: (createGroup ? groupDescriptionInput.value.trim() : group.description) || column.description || "",
           dataType: column.dataType || "",
           requirement,
           existingRules: (group.rules || []).map((rule) => ({
@@ -4858,6 +4801,9 @@ function openRuleWizard(initialGroupIndex = null) {
       }
       dimensionSelect.value = draft.dimension || defaultDimensionForRuleType(typeSelect.value);
       conditionInput.value = draft.condition || "";
+      if (!fieldNameInput.value.trim()) {
+        fieldNameInput.value = inferRuleFieldName(conditionInput.value, knownColumns);
+      }
       messageInput.value = stripMessagePipe(draft.message || "");
       conditionTouched = true;
       messageTouched = true;
@@ -4889,7 +4835,7 @@ function openRuleWizard(initialGroupIndex = null) {
           configId: state.configId,
           aiConfigId: state.aiConfigId,
           language: state.uiLanguage,
-          internalName: groupInternalName(group),
+          internalName: selectedFieldName(group) || fieldExpression(group),
           condition: conditionInput.value.trim(),
           message: normalizeMessage(messageInput.value),
           examples: generatedExamples,
@@ -4915,14 +4861,20 @@ function openRuleWizard(initialGroupIndex = null) {
       dimensionSelect.value = defaultDimension;
     }
     if (force || !conditionTouched) {
-      conditionInput.value = defaultConditionForRuleType(group, ruleType);
+      conditionInput.value = defaultConditionForRuleType(
+        { ...group, internalName: selectedFieldName(group) },
+        ruleType,
+      );
     }
     if (force || !messageTouched) {
       messageInput.value = defaultMessageForRuleType(group, ruleType);
     }
   }
 
-  groupSelect.addEventListener("change", () => syncDefaults(false));
+  groupSelect.addEventListener("change", () => {
+    if (!fieldNameTouched) fieldNameInput.value = groupInternalName(selectedGroup());
+    syncDefaults(false);
+  });
   typeSelect.addEventListener("change", () => syncDefaults(false));
   syncDefaults(true);
 
@@ -4936,12 +4888,20 @@ function openRuleWizard(initialGroupIndex = null) {
   const submitButton = document.createElement("button");
   submitButton.type = "submit";
   submitButton.className = "button primary compact-button";
-  submitButton.textContent = "Regel anlegen";
+  submitButton.textContent = createGroup ? "Regelgruppe mit erster Regel anlegen" : "Regel anlegen";
   actions.append(cancelButton, submitButton);
 
+  if (createGroup) {
+    panel.append(
+      parameterField("Name der Regelgruppe", groupNameInput),
+      parameterField("Beschreibung der Regelgruppe", groupDescriptionInput),
+    );
+  }
   panel.append(
-    parameterField("Regelgruppe", groupSelect),
-    parameterField("Fachliche Regelbeschreibung", requirementInput),
+    ...(createGroup ? [] : [parameterField("Regelgruppe", groupSelect)]),
+    parameterField("Feldname für diese Regel", fieldNameInput),
+    fieldNameOptions,
+    parameterField("Fachliche Regelbeschreibung", requirementFieldContainer),
     aiActions,
     aiStatus,
     aiExamples,
@@ -4955,8 +4915,8 @@ function openRuleWizard(initialGroupIndex = null) {
 
   panel.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const groupIndex = Number(groupSelect.value);
-    const group = groups[groupIndex];
+    const groupIndex = createGroup ? groups.length : Number(groupSelect.value);
+    const group = createGroup ? draftGroup : groups[groupIndex];
     if (!group) {
       showToast("Regelgruppe nicht gefunden");
       return;
@@ -4967,12 +4927,16 @@ function openRuleWizard(initialGroupIndex = null) {
       showToast("Bedingung und Fehlermeldung fehlen");
       return;
     }
+    if (/\bFIELD_NAME\b/i.test(condition)) {
+      showToast("Bitte den Platzhalter FIELD_NAME durch den tatsächlichen Feldnamen ersetzen.");
+      fieldNameInput.focus();
+      return;
+    }
 
-    group.rules = group.rules || [];
-    const oldRules = deepClone(group.rules);
     const rule = {
       id: generatedId("rule"),
-      number: group.rules.length + 1,
+      number: (group.rules || []).length + 1,
+      internalName: selectedFieldName(group) || inferRuleFieldName(condition, knownColumns),
       condition,
       message,
       messageLanguage: state.uiLanguage,
@@ -4980,6 +4944,44 @@ function openRuleWizard(initialGroupIndex = null) {
       ruleType: typeSelect.value || "custom",
       active: Boolean(activeInput.checked),
     };
+    if (createGroup) {
+      const oldModel = deepClone(state.editorModel);
+      const columns = state.projectColumns[projectColumnCacheKey()] || [];
+      const inferredColumn = inferRuleColumn(rule.internalName || rule.condition, columns);
+      const explicitName = groupNameInput.value.trim();
+      const inferredName = inferredColumn?.displayName
+        || inferredColumn?.internalName
+        || inferGroupNameFromRule(rule);
+      const groupName = explicitName || inferredName || `Prüfung ${groups.length + 1}`;
+      const inferredDescription = inferredColumn?.description || rule.message || rule.condition;
+      const description = groupDescriptionInput.value.trim() || inferredDescription || "";
+      group.displayName = groupName;
+      group.title = groupName;
+      group.description = description;
+      // A rule group can cover several fields; field detection is only used to
+      // suggest readable metadata and does not bind the group to that field.
+      group.internalName = "";
+      group.field = "";
+      group.rules = [rule];
+      const checks = ensureChecks();
+      checks.groups.push(group);
+      renumberGroups(checks.groups);
+      state.expandedGroups.add(groupKey(group, checks.groups.length - 1));
+      state.selectedRuleRef = ruleSelectionKey(group, checks.groups.length - 1, 0);
+      markEditorDirty();
+      recalculateEditorModel();
+      renderEditorModel();
+      await persistModelChange(
+        "group_create",
+        `Regelgruppe mit erster Regel angelegt · ${groupTitle(group)}`,
+        oldModel,
+        deepClone(state.editorModel),
+      );
+      return;
+    }
+
+    group.rules = group.rules || [];
+    const oldRules = deepClone(group.rules);
     group.rules.push(rule);
     renumberRules(group);
     state.expandedGroups.add(groupKey(group, groupIndex));
@@ -4991,7 +4993,7 @@ function openRuleWizard(initialGroupIndex = null) {
   });
 
   elements.ruleDetail.append(panel);
-  conditionInput.focus();
+  (createGroup ? groupNameInput : conditionInput).focus();
 }
 
 function catalogDimensions() {

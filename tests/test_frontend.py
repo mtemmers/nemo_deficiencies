@@ -176,17 +176,17 @@ class FrontendTest(unittest.TestCase):
         self.assertIn(".ai-revision", styles_css)
         self.assertIn(".ai-revision-comparison", styles_css)
 
-    def test_new_group_excludes_used_fields_and_accepts_ai_suggestions(self) -> None:
+    def test_new_group_is_created_with_its_first_rule_without_field_selection(self) -> None:
         app_js = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
-        styles_css = (FRONTEND_DIR / "styles.css").read_text(encoding="utf-8")
 
-        self.assertIn("usedKeys", app_js)
-        self.assertIn("!keys.some((key) => usedKeys.has(key))", app_js)
-        self.assertIn("/api/ai/fields/suggest-rules", app_js)
-        self.assertIn("KI-Regelvorschläge erzeugen", app_js)
-        self.assertIn("anonymisiertes Einspaltenprofil ohne Rohwerte", app_js)
-        self.assertIn("suggestionSelections", app_js)
-        self.assertIn(".ai-field-suggestion", styles_css)
+        self.assertIn('openRuleWizard(null, { createGroup: true })', app_js)
+        self.assertIn('parameterField("Name der Regelgruppe", groupNameInput)', app_js)
+        self.assertIn('parameterField("Beschreibung der Regelgruppe", groupDescriptionInput)', app_js)
+        self.assertIn('parameterField("Feldname für diese Regel", fieldNameInput)', app_js)
+        self.assertIn("internalName: selectedFieldName(group) || inferRuleFieldName(condition, knownColumns)", app_js)
+        self.assertIn("inferRuleColumn(rule.condition, columns)", app_js)
+        self.assertIn("group.rules = [rule]", app_js)
+        self.assertNotIn('parameterField("Feld suchen", columnSearch)', app_js)
 
     def test_rule_groups_are_collapsible(self) -> None:
         app_js = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")

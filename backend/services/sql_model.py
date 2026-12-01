@@ -714,6 +714,17 @@ def validate_editor_model(model: Dict[str, Any]) -> Dict[str, Any]:
             condition = rule.get("condition") or ""
             rule_type = rule.get("ruleType") or "custom"
 
+            if re.search(r"\bFIELD_NAME\b", condition, re.IGNORECASE):
+                findings.append(
+                    ValidationFinding(
+                        "error",
+                        "unresolved_field_placeholder",
+                        "Der Platzhalter FIELD_NAME muss durch den tatsächlichen Feldnamen ersetzt werden.",
+                        groupId=group_id,
+                        ruleId=rule_id,
+                    )
+                )
+
             if active and not dimension:
                 findings.append(
                     ValidationFinding("warning", "missing_dimension", "Aktive Regel braucht eine fachliche Dimension.", groupId=group_id, ruleId=rule_id)

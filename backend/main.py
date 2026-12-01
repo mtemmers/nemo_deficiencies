@@ -1260,15 +1260,21 @@ def preview_generated_report_result(report_ref: str, request: SqlResultPreviewRe
     payload = _render_sql_payload(report_ref, request)
     if _sql_fingerprint(payload["sql"]) != request.expected_sql_hash:
         raise HTTPException(status_code=409, detail="Die SQL-Vorschau ist veraltet. Bitte erneut erzeugen.")
-    if any(str(item.get("severity") or "").casefold() == "error"
-           for item in payload["validation"].get("findings", [])):
-        raise HTTPException(status_code=422, detail="SQL mit Validierungsfehlern kann nicht ausgeführt werden.")
+    validation_errors = [
+        str(item.get("message") or "")
+        for item in payload["validation"].get("findings", [])
+        if str(item.get("severity") or "").casefold() == "error"
+    ]
+    if validation_errors:
+        detail = "SQL kann nicht ausgeführt werden: " + "; ".join(validation_errors)
+        raise HTTPException(status_code=422, detail=detail)
     try:
         with _nemo_for_config(request.config_id) as (profile, nemo):
             df = load_temporary_sql_dataframe(nemo, request.project, payload["sql"], strict=True)
             preview = sql_result_preview(df)
     except Exception as exc:
-        log.exception("SQL-Ergebnisprüfung fehlgeschlagen")
+        operation_id = request_id_context.get() or "unbekannt"
+        log.exception("[%s] SQL-Ergebnisprüfung fehlgeschlagen", operation_id)
         raise HTTPException(status_code=502, detail=f"Ergebnisprüfung fehlgeschlagen: {_nemo_error_summary(exc)}") from exc
     return {"configId": profile.id, "project": request.project, "sqlHash": request.expected_sql_hash, "preview": preview}
 
@@ -1423,7 +1429,18 @@ def _nemo_error_summary(exc: Exception) -> str:
                 or raw_error
             )
     summary = re.sub(r"\s+", " ", raw_error).strip()
-    return summary[:300] if summary else type(exc).__name__
+    if not summary:
+        causes = []
+        current: BaseException | None = exc
+        visited: set[int] = set()
+        while current is not None and id(current) not in visited:
+            visited.add(id(current))
+            cause_text = str(current).strip()
+            if cause_text and cause_text not in causes:
+                causes.append(cause_text)
+            current = current.__cause__ or current.__context__
+        summary = " → ".join(causes) or repr(exc)
+    return summary[:300]
 
 
 def _resolve_top_25_report(reports: list[dict], source_report: dict) -> tuple[dict, bool, str]:

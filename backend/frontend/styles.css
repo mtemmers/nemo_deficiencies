@@ -2491,6 +2491,21 @@ th {
   gap: 6px;
 }
 
+.requirement-autocomplete {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.requirement-suggestions {
+  padding: 0 2px 2px 0;
+}
+
+.requirement-suggestion[aria-selected="true"] {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+
 .column-search-status {
   font-weight: 400;
   text-transform: none;
